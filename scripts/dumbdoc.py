@@ -1,14 +1,18 @@
 # -*- coding: utf-8 -*-
 """
-plain_docx_helper.py — 朴素 Word (.docx) 生成与“AI味”自动检测工具。
+dumbdoc.py — Plain Word (.docx) generator, AI-slop auditor, and one-click --strip cleaner.
 
-特性：
-1. 生成锁死纯朴素样式：单一字体（默认宋体）、纯黑文字 (#000000)、纯白背景、细黑线基础网格表格，零彩色装饰。
-2. 内置 CLI 校验器：检测任意 .docx 中残留的彩色文字、单元格/段落底纹、字体混用与常见 AI 腔套话。
+Usage:
+    # 1. Audit any .docx for AI over-formatting & cliché residue
+    python scripts/dumbdoc.py report.docx
 
-用法（命令行检测）：
-    python scripts/plain_docx_helper.py path/to/report.docx
+    # 2. One-click strip an existing over-formatted .docx back to plain black-and-white
+    python scripts/dumbdoc.py report.docx --strip
+    python scripts/dumbdoc.py report.docx --strip -o clean.docx --font "Times New Roman"
 """
+import argparse
+import os
+import re
 import sys
 import zipfile
 import xml.etree.ElementTree as ET
@@ -20,7 +24,8 @@ from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 
 BLACK = RGBColor(0, 0, 0)
-DEFAULT_FONT = "宋体"
+DEFAULT_FONT_ZH = "宋体"
+DEFAULT_FONT_EN = "Times New Roman"
 
 AI_CLICHES_ZH = [
     "综上所述", "值得注意的是", "显而易见", "不可否认", "总而言之",
@@ -31,10 +36,11 @@ AI_CLICHES_ZH = [
 AI_CLICHES_EN = [
     "delve into", "it is worth noting", "comprehensive overview",
     "testament to", "tapestry", "seamlessly", "pivotal role",
+    "in conclusion,", "robust framework", "ever-evolving",
 ]
 
 
-def _apply_font(run, font_name=DEFAULT_FONT, size=10.5, bold=False):
+def _apply_font(run, font_name=DEFAULT_FONT_ZH, size=10.5, bold=False):
     run.font.name = font_name
     rPr = run._element.get_or_add_rPr()
     rFonts = rPr.find(qn("w:rFonts"))
@@ -50,6 +56,9 @@ def _apply_font(run, font_name=DEFAULT_FONT, size=10.5, bold=False):
 
 def _set_plain_borders(table):
     tblPr = table._tbl.tblPr
+    old = tblPr.find(qn("w:tblBorders"))
+    if old is not None:
+        tblPr.remove(old)
     borders = parse_xml(
         f'<w:tblBorders {nsdecls("w")}>'
         f'<w:top w:val="single" w:sz="4" w:space="0" w:color="000000"/>'
@@ -65,6 +74,9 @@ def _set_plain_borders(table):
 
 def _set_cell_margins(cell, top=40, bottom=40, left=60, right=60):
     tcPr = cell._tc.get_or_add_tcPr()
+    old = tcPr.find(qn("w:tcMar"))
+    if old is not None:
+        tcPr.remove(old)
     tcMar = OxmlElement("w:tcMar")
     for side, val in (("top", top), ("bottom", bottom), ("left", left), ("right", right)):
         node = OxmlElement(f"w:{side}")
@@ -74,8 +86,10 @@ def _set_cell_margins(cell, top=40, bottom=40, left=60, right=60):
     tcPr.append(tcMar)
 
 
+# ==================== Generator API ====================
+
 def create_plain_doc(margin_cm=2.0):
-    """创建标准 A4 朴素空白文档。"""
+    """Create a clean A4 blank Word document."""
     doc = Document()
     for section in doc.sections:
         section.page_width = Cm(21.0)
@@ -87,7 +101,7 @@ def create_plain_doc(margin_cm=2.0):
     return doc
 
 
-def add_title(doc, text, font_name=DEFAULT_FONT):
+def add_title(doc, text, font_name=DEFAULT_FONT_ZH):
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p.paragraph_format.space_before = Pt(0)
@@ -96,7 +110,7 @@ def add_title(doc, text, font_name=DEFAULT_FONT):
     return p
 
 
-def add_h1(doc, text, font_name=DEFAULT_FONT):
+def add_h1(doc, text, font_name=DEFAULT_FONT_ZH):
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(10)
     p.paragraph_format.space_after = Pt(4)
@@ -105,7 +119,7 @@ def add_h1(doc, text, font_name=DEFAULT_FONT):
     return p
 
 
-def add_h2(doc, text, font_name=DEFAULT_FONT):
+def add_h2(doc, text, font_name=DEFAULT_FONT_ZH):
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(6)
     p.paragraph_format.space_after = Pt(2)
@@ -114,7 +128,7 @@ def add_h2(doc, text, font_name=DEFAULT_FONT):
     return p
 
 
-def add_text(doc, text, space_after=3, font_name=DEFAULT_FONT, first_line_indent_cm=0):
+def add_text(doc, text, space_after=3, font_name=DEFAULT_FONT_ZH, first_line_indent_cm=0):
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(0)
     p.paragraph_format.space_after = Pt(space_after)
@@ -125,8 +139,8 @@ def add_text(doc, text, space_after=3, font_name=DEFAULT_FONT, first_line_indent
     return p
 
 
-def add_code(doc, code_text, font_name=DEFAULT_FONT):
-    """纯文本缩进代码段，无底纹、无边框。"""
+def add_code(doc, code_text, font_name=DEFAULT_FONT_ZH):
+    """Plain indented code block with no background shading or borders."""
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(2)
     p.paragraph_format.space_after = Pt(4)
@@ -142,10 +156,10 @@ def add_plain_table(
     rows,
     col_widths_cm=None,
     font_size=9,
-    font_name=DEFAULT_FONT,
+    font_name=DEFAULT_FONT_ZH,
     center_first_col=True,
 ):
-    """纯白底、细黑线网格表格，仅表头加粗居中，无任何底色填充。"""
+    """White-background, thin-black-grid table with bold centered headers only."""
     tbl = doc.add_table(rows=1 + len(rows), cols=len(headers))
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
     _set_plain_borders(tbl)
@@ -187,7 +201,7 @@ def add_plain_table(
     return tbl
 
 
-def add_figure(doc, image_path, caption=None, width_in=5.2, font_name=DEFAULT_FONT):
+def add_figure(doc, image_path, caption=None, width_in=5.2, font_name=DEFAULT_FONT_ZH):
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p.paragraph_format.space_before = Pt(4)
@@ -205,8 +219,82 @@ def add_figure(doc, image_path, caption=None, width_in=5.2, font_name=DEFAULT_FO
     return p
 
 
-def audit_docx_plainness(docx_path):
-    """检测 .docx 是否存在“AI 过度排版”或典型 AI 腔套话。"""
+# ==================== One-Click --strip Cleaner ====================
+
+def _detect_default_font(doc):
+    sample = []
+    for p in doc.paragraphs[:30]:
+        sample.append(p.text)
+    for t in doc.tables[:3]:
+        for row in t.rows[:5]:
+            for cell in row.cells:
+                sample.append(cell.text)
+    joined = "".join(sample)
+    if re.search(r"[\u4e00-\u9fff]", joined):
+        return DEFAULT_FONT_ZH
+    return DEFAULT_FONT_EN
+
+
+def _strip_paragraph(p, font_name):
+    pPr = p._p.find(qn("w:pPr"))
+    if pPr is not None:
+        for tag in ("w:shd", "w:pBdr"):
+            el = pPr.find(qn(tag))
+            if el is not None:
+                pPr.remove(el)
+    for r in p.runs:
+        r.font.color.rgb = BLACK
+        r.font.name = font_name
+        rPr = r._element.get_or_add_rPr()
+        for tag in ("w:shd", "w:highlight"):
+            el = rPr.find(qn(tag))
+            if el is not None:
+                rPr.remove(el)
+        rFonts = rPr.find(qn("w:rFonts"))
+        if rFonts is None:
+            rFonts = OxmlElement("w:rFonts")
+            rPr.append(rFonts)
+        for attr in ("w:eastAsia", "w:ascii", "w:hAnsi", "w:cs"):
+            rFonts.set(qn(attr), font_name)
+
+
+def strip_docx(input_path, output_path=None, font_name=None):
+    """Strip corporate colors, cell fills, decorative borders, and mixed fonts from any .docx."""
+    doc = Document(input_path)
+    target_font = font_name or _detect_default_font(doc)
+
+    for p in doc.paragraphs:
+        _strip_paragraph(p, target_font)
+
+    for tbl in doc.tables:
+        _set_plain_borders(tbl)
+        tblPr = tbl._tbl.find(qn("w:tblPr"))
+        if tblPr is not None:
+            shd = tblPr.find(qn("w:shd"))
+            if shd is not None:
+                tblPr.remove(shd)
+        for row in tbl.rows:
+            for cell in row.cells:
+                tcPr = cell._tc.find(qn("w:tcPr"))
+                if tcPr is not None:
+                    for tag in ("w:shd", "w:tcBorders"):
+                        el = tcPr.find(qn(tag))
+                        if el is not None:
+                            tcPr.remove(el)
+                for p in cell.paragraphs:
+                    _strip_paragraph(p, target_font)
+
+    if output_path is None:
+        base, ext = os.path.splitext(input_path)
+        output_path = f"{base}.dumbdoc{ext}"
+    doc.save(output_path)
+    return output_path, target_font
+
+
+# ==================== Plainness & AI-Slop Auditor ====================
+
+def audit_docx(docx_path):
+    """Audit a .docx file for AI over-formatting (colors, fills, mixed fonts) and AI clichés."""
     issues = []
     with zipfile.ZipFile(docx_path) as z:
         xml_bytes = z.read("word/document.xml")
@@ -214,34 +302,30 @@ def audit_docx_plainness(docx_path):
     ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
     w_ns = f"{{{ns['w']}}}"
 
-    # 1. Non-black text colors
     colors = set()
     for c in root.findall(".//w:color", ns):
         val = c.attrib.get(f"{w_ns}val", "")
         if val and val.upper() not in ("000000", "AUTO"):
             colors.add(val.upper())
     if colors:
-        issues.append(f"[颜色] 存在非黑色文字: {sorted(colors)}")
+        issues.append(f"[Color] Non-black text colors found / 存在非黑色文字: {sorted(colors)}")
 
-    # 2. Non-white cell/paragraph shading
     shds = set()
     for s in root.findall(".//w:shd", ns):
         fill = s.attrib.get(f"{w_ns}fill", "")
         if fill and fill.upper() not in ("FFFFFF", "AUTO"):
             shds.add(fill.upper())
     if shds:
-        issues.append(f"[底纹] 存在非白色单元格或段落填充色: {sorted(shds)}")
+        issues.append(f"[Shading] Non-white cell or paragraph fills found / 存在非白色底纹: {sorted(shds)}")
 
-    # 3. Colored decorative paragraph borders
     p_borders = set()
     for pb in root.findall(".//w:pBdr/*", ns):
         col = pb.attrib.get(f"{w_ns}color", "")
         if col and col.upper() not in ("000000", "AUTO"):
             p_borders.add(col.upper())
     if p_borders:
-        issues.append(f"[装饰线] 存在彩色段落边框/下划线: {sorted(p_borders)}")
+        issues.append(f"[Border] Colored decorative paragraph borders found / 存在彩色装饰线: {sorted(p_borders)}")
 
-    # 4. Mixed fonts
     fonts = set()
     for rf in root.findall(".//w:rFonts", ns):
         for attr in ("eastAsia", "ascii", "hAnsi"):
@@ -249,30 +333,48 @@ def audit_docx_plainness(docx_path):
             if f:
                 fonts.add(f)
     if len(fonts) > 2:
-        issues.append(f"[字体] 文档混用了超过 2 种字体: {sorted(fonts)}")
+        issues.append(f"[Fonts] Too many mixed fonts (>2) / 字体混用过多: {sorted(fonts)}")
 
-    # 5. AI cliché buzzwords
     full_text = "".join(t.text for t in root.findall(".//w:t", ns) if t.text)
-    full_text_lower = full_text.lower()
+    full_lower = full_text.lower()
     hit_zh = [w for w in AI_CLICHES_ZH if w in full_text]
-    hit_en = [w for w in AI_CLICHES_EN if w in full_text_lower]
+    hit_en = [w for w in AI_CLICHES_EN if w in full_lower]
     if hit_zh or hit_en:
-        issues.append(f"[文风] 检测到典型 AI 套话: {hit_zh + hit_en}")
+        issues.append(f"[Prose] AI clichés detected / 检测到 AI 套话: {hit_zh + hit_en}")
 
     return issues
 
 
-if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("用法: python plain_docx_helper.py <file.docx>")
-        sys.exit(1)
-    target = sys.argv[1]
-    found = audit_docx_plainness(target)
+def main():
+    parser = argparse.ArgumentParser(
+        description="dumbdoc — Audit or strip AI over-formatting from Word (.docx) files."
+    )
+    parser.add_argument("docx", help="Path to the .docx file")
+    parser.add_argument(
+        "--strip",
+        action="store_true",
+        help="Strip colors, fills, decorative borders, and unify font into a clean copy",
+    )
+    parser.add_argument("-o", "--output", help="Output path when using --strip")
+    parser.add_argument("--font", help="Unified font name for --strip (auto-detects SimSun / Times New Roman)")
+    args = parser.parse_args()
+
+    target = args.docx
+    if args.strip:
+        out_path, used_font = strip_docx(target, args.output, args.font)
+        print(f"[STRIP] Cleaned -> {out_path} (unified font: {used_font})")
+        target = out_path
+
+    found = audit_docx(target)
     if not found:
-        print(f"[PASS] {target} 通过朴素排版与去 AI 味检查！")
+        print(f"[PASS] {target} looks plain and human!")
         sys.exit(0)
     else:
-        print(f"[WARN] {target} 发现 {len(found)} 项疑似 AI 痕迹：")
+        print(f"[WARN] {target} has {len(found)} AI-smell warning(s):")
         for item in found:
             print("  -", item)
         sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

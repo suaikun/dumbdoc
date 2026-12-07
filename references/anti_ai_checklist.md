@@ -1,21 +1,22 @@
-# 去 AI 味与朴素排版自检清单（Pre-Delivery Checklist）
+# dumbdoc Pre-Delivery Checklist（朴素排版与去 AI 味自检清单）
 
-在交付 `.docx` 报告前，按以下三项快速核对：
+Run this quick check before delivering any `.docx` document:
 
-## 1. 格式检查（零花哨）
-- [ ] 全文字体统一（默认全部宋体或全部 Times New Roman，不混用多套字体）
-- [ ] 全文文字纯黑 `#000000`（无蓝色标题、无红绿文字）
-- [ ] 表格纯白底细黑线（无深蓝表头、无斑马纹、无红绿状态高亮单元格）
-- [ ] 标题下方无彩色装饰线，代码块无灰色阴影框
-- [ ] 运行 `python scripts/plain_docx_helper.py <report.docx>` 返回 `[PASS]`
+## 1. Plain Formatting（格式零花哨）
+- [ ] Single unified font across the whole document (`Times New Roman` for English, `SimSun / 宋体` for Chinese, or inherit template font)
+- [ ] Pure black `#000000` text on `#FFFFFF` background (no colored headings, no red/green text)
+- [ ] Basic thin black grid tables (no blue/dark headers, no zebra striping, no red/green pass-fail fills)
+- [ ] No colored bottom borders under headings, no gray shaded code boxes
+- [ ] `python scripts/dumbdoc.py <report.docx>` returns `[PASS]` (or run `--strip` to wash an existing file)
 
-## 2. 结构与篇幅检查（不注水）
-- [ ] 严格保留原模板的章节号和表头，未擅自添加封面、环境总览表、执行摘要或展望章节
-- [ ] 数量类要求“够用即止”（如“不少于 25 条”写 25~26 条即可，不硬凑 40 条）
-- [ ] 表格单元格保持简短（短语或 1~2 句话），不塞整段小作文
-- [ ] 只放必要截图，不贴深色伪终端图、不重复贴同类截图
+## 2. Structure & Length（不加戏不注水）
+- [ ] Strict fidelity to original template headings and table columns (no unsolicited cover page, executive summary, metadata overview table, or "future outlook")
+- [ ] Right-sized length (e.g., if "at least 25 items" is requested, provide 25–26 solid items, not 40)
+- [ ] Concise table cells (short phrases or 1–2 sentences)
+- [ ] Essential screenshots only (no fake dark-mode terminal window mockups, no redundant captures)
 
-## 3. 文风检查（说人话）
-- [ ] 清除高频 AI 腔：*综上所述、值得注意的是、显而易见、不可否认、不仅……而且……、全面覆盖、深度剖析、全方位、显著提升、核心抓手、闭环、矩阵、赋能、痛点*
-- [ ] 无连续 3 段以上的 `**小标题：** 正文` 加粗前缀排比
-- [ ] 结尾简洁自然，不拔高、不空喊口号
+## 3. Human Prose（去 AI 腔）
+- [ ] Stripped English AI clichés: *delve into, it is worth noting, comprehensive overview, testament to, tapestry, seamlessly, pivotal role, robust framework, ever-evolving, in conclusion*
+- [ ] Stripped Chinese AI clichés: *综上所述、值得注意的是、显而易见、不可否认、不仅……而且……、全面覆盖、深度剖析、全方位、显著提升、核心抓手、闭环、矩阵、赋能、痛点*
+- [ ] No repetitive `**Bold Label:** explanation` pattern across 3+ consecutive paragraphs
+- [ ] Concise, factual ending without grandiose wrap-up statements
